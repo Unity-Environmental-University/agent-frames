@@ -122,8 +122,23 @@ cmd_spend() {
   local amount="${1:-}"; local ling="${2:-}"; shift 2 || true
   local note="$*"
   [[ -z "$amount" || -z "$ling" ]] && { echo "frame-economy spend: need <amount> <ling> <note>" >&2; exit 1; }
-  printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "spend" "-$amount" "$ling" "${note:-no-note}" >> "$LEDGER"
+
+  # Pathetic governance lives HERE, at the gate — not only in cmd_spawn. spend is
+  # the single place the ledger is debited, so the affordability invariant must
+  # be enforced here or it's bypassable (calling `spend` directly was exactly
+  # that back door). A spend that would take the balance below zero is refused,
+  # the same way a too-expensive spawn is: you cannot spend minerals you don't
+  # have. Send a drone to earn first.
   local bal; bal=$(balance)
+  if [[ "$amount" -gt "$bal" ]]; then
+    echo "🚫 cannot spend $amount: balance is $bal." >&2
+    echo "   the system is honest: you need $((amount - bal)) more mineral(s) first." >&2
+    echo "   send a drone to do chores. try: frame-economy spawn drone <chore-task>" >&2
+    exit 2
+  fi
+
+  printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "spend" "-$amount" "$ling" "${note:-no-note}" >> "$LEDGER"
+  bal=$(balance)
   echo "-$amount minerals spent (ling: $ling). balance: $bal"
 }
 
