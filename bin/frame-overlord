@@ -101,7 +101,14 @@ worker_state() {
 worker_strike_count() {
   local sk="$1"
   local strikes_file="$STATE_DIR/$sk.strikes.tsv"
-  wc -l < "$strikes_file" 2>/dev/null | tr -d ' ' || echo 0
+  # `wc -l < missing | tr ... || echo 0` looks safe but the || is DEAD: the
+  # pipe's exit status is tr's (always 0), not wc's, so on a missing file the
+  # pipe "succeeds" with EMPTY output and echo 0 never fires — the function
+  # returns "" not "0", and a caller doing `[[ "$n" -ge X ]]` throws. Guard the
+  # file first, then count. (Same empty-vs-zero family as the spawn grep -c fix.)
+  [[ -s "$strikes_file" ]] || { echo 0; return; }
+  local n; n=$(wc -l < "$strikes_file" 2>/dev/null | tr -d ' ')
+  echo "${n:-0}"
 }
 
 list_workers() {
