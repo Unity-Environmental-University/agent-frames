@@ -185,6 +185,38 @@ cmd_grieves() {
   echo "${DIM}reading ${#EDGE_FILES[@]} edge file(s); grief fills at $GRIEF_THRESHOLD unrested fire(s).${RST}"
   echo
 
+  # Loud honesty about uncovered sessions. A `fired-holding-bearing` edge is how
+  # a fire announces itself to Abathur. A session with strike activity but ZERO
+  # such edges is one Abathur cannot read for fires — and reporting "no grief"
+  # over it would be a CELEBRATED SUPPRESSION: the comfort answer ("healthy!")
+  # hiding that the session was simply UNCOVERED.
+  #
+  # NB on what we DON'T claim: such a session could be old-schema (pre-bearing
+  # stamp) OR current-schema that genuinely never fired — and by predicates
+  # ALONE these are indistinguishable (a session that never fires looks the same
+  # in both eras). So Abathur states only the observable — activity present, no
+  # readable fires, therefore uncovered — and refuses to guess the cause. (That
+  # guess would be the same false-surety the bearing/aim work removed.)
+  local uncovered=""
+  local f
+  for f in "${EDGE_FILES[@]}"; do
+    [[ -s "$f" ]] || continue
+    local has_bearing has_activity
+    has_bearing=$(awk -F'\t' '$3=="fired-holding-bearing"{c++} END{print c+0}' "$f")
+    has_activity=$(awk -F'\t' '$3=="took-strike-from" || $3=="received-algedonic-fire" || $3=="received-algedonic-emergency" {c++} END{print c+0}' "$f")
+    if [[ "$has_bearing" -eq 0 && "$has_activity" -gt 0 ]]; then
+      uncovered="$uncovered ${f##*/}"
+    fi
+  done
+  if [[ -n "$uncovered" ]]; then
+    echo "${YEL}  ⚠ uncovered (strike activity, but no readable fires):${RST}"
+    for f in $uncovered; do echo "${DIM}      $f${RST}"; done
+    echo "${DIM}    Abathur reads fires via 'fired-holding-bearing' edges; these have none.${RST}"
+    echo "${DIM}    could be never-fired (healthy) or old-schema (unreadable) — can't tell which.${RST}"
+    echo "${DIM}    either way, 'no grief' below does NOT cover them.${RST}"
+    echo
+  fi
+
   # Accumulate per-part unrested fire counts by walking events in time order.
   # We emit "<part>\t<count>\t<last-fire-id>\t<last-hamartia>\t<last-locus>".
   local tmp_parts grief_found=0
