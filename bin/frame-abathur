@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# frame-abathur — the swarm's grief engine. Sits with what keeps breaking.
+#
+# Abathur is a swarm ROLE, sibling to frame-overlord and frame-economy — NOT a
+# move the single archer runs. The overlord supervises living workers; Abathur
+# tends their grief. He is modeled on AMALGAM's grief mechanic (Hallie Larsson;
+# canonical text ~/repos/library/shelves/games/amalgam-core-rules.txt, lines
+# 43-67). AMALGAM is a personal grief text — its mechanic is received here on
+# its own terms, not as raw material. Read it before changing this file.
+#
+# THE MECHANIC, ported to fired frames:
+#
+#   STRESS vs GRIEF.  One fire is stress. The SAME break recurring WITHOUT REST
+#   (no resolution between) is grief: "what happens when stress builds up too
+#   much for too long without rest." One miss is not grief. The PART that keeps
+#   breaking is. Abathur does not ask you to reckon with a single fire — he waits
+#   for grief to fill.
+#
+#   THE RECKONING IS THE ARCHER'S, NEVER THE ENGINE'S.  When grief fills on a
+#   part, AMALGAM says: "This is a decision you are making as a PLAYER... you as
+#   the author should pick which option makes more sense." So Abathur PRESENTS
+#   the reckoning and WAITS. He never auto-classifies. (An earlier build of this
+#   tool auto-sorted misses into feature/fix tickets — that was the exact thing
+#   AMALGAM forbids: a reckoning the engine made for you, costing nothing. It was
+#   torn out.)
+#
+#   ACCEPT vs REJECT — both honest landings, both cost a belief, both grant a move:
+#     accept  the part, changed. Remove a belief, replace it with what you learned;
+#             gain a new move for that part. (The aim held; you keep it, revised.)
+#     reject  the part — it was never really yours. Remove a belief and add it to
+#             ANOTHER part; gain a move NOT from this part. (The aim was wrong; let
+#             it go, and carry what it taught somewhere it fits.)
+#   You may accept then later reject, or re-reckon. Grief is not one-shot.
+#
+#   "A reckoning that cost nothing did not happen."  Abathur requires the belief
+#   the reckoning removes (and, for reject, where the belief moves). A bare
+#   "accept" with no belief named is the refused reckoning — Fail Forward — and
+#   Abathur says so and waits.
+#
+# Pathetic governance property: Abathur is READ-MOSTLY about fired frames. He
+# never mutates a fire or a hamartia. He writes only his own grief-tracking and
+# reckoning edges. He holds space; the holder reckons.
+#
+# Usage:
+#   frame-abathur grieves               the standing-grief view: which parts carry
+#                                       grief, and the reckoning each one awaits
+#   frame-abathur grieves --swarm <glob>   grieve across many sessions
+#   frame-abathur accept <part> --belief "<old>" --learned "<new>" --move "<new-move>"
+#                                       reckon: keep the part, changed
+#   frame-abathur reject <part> --belief "<old>" --to "<other-part>" --move "<new-move>"
+#                                       reckon: let the part go, carry the belief elsewhere
+#   frame-abathur reckonings            what has been reckoned, and how
+#
+# A "part" (v1 heuristic): the stem of a root frame's name — e.g. the part
+# "auth-flow" groups every frame-auth-flow-<ts> that has fired. A part that
+# fires, gets resolved, then fires again has RESTED between; its stress cleared.
+# A part that fires repeatedly with no resolution between accumulates grief.
+# (Known v1 limitation: the stem is a coarse part-identity. A finer key — by
+# hamartia similarity — is a later zergling. Flagged, not hidden.)
+
+set -u
+
+STATE_DIR="${HOME}/.agent_frames"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+FRAME="$ROOT_DIR/bin/frame"
+
+session_key() {
+  if [[ -n "${AGENT_FRAMES_SESSION:-}" ]]; then echo "$AGENT_FRAMES_SESSION"
+  else pwd | shasum | cut -c1-12
+  fi
+}
+SK=$(session_key)
+EDGES="$STATE_DIR/$SK.edges.tsv"
+touch "$EDGES"
+
+now() { date +%s; }
+
+if [[ -t 1 ]]; then
+  BOLD=$'\e[1m'; DIM=$'\e[2m'; CYAN=$'\e[36m'; YEL=$'\e[33m'; GRN=$'\e[32m'; MAG=$'\e[35m'; RST=$'\e[0m'
+else
+  BOLD=""; DIM=""; CYAN=""; YEL=""; GRN=""; MAG=""; RST=""
+fi
+
+# How many recurrences-without-rest constitute grief (vs mere stress). AMALGAM
+# fills a grief track over several marks; for frames, the second unrested break
+# is where a single miss becomes a pattern worth grieving. Tunable.
+GRIEF_THRESHOLD="${ABATHUR_GRIEF_THRESHOLD:-2}"
+
+# ────────────────────────────────────────────────────────────────
+# edge readers — read the same $EDGES that `frame` writes. Duplicated from
+# bin/frame deliberately (no shared lib yet; a lib-extraction is the planned
+# next drone — see the Python-rewrite note). If frame's edge schema changes,
+# these move in lockstep.
+# ────────────────────────────────────────────────────────────────
+
+EDGE_FILES=("$EDGES")
+
+# The aim a fired frame loosed (its captured bearing). Full text.
+_fired_bearing_of() {
+  awk -F'\t' -v id="$1" '$2==id && $3=="fired-holding-bearing" {b=$4} END {print b}' "${EDGE_FILES[@]}"
+}
+_hamartia_of() {
+  awk -F'\t' -v id="$1" '$2==id && $3=="hamartia" {h=$4} END {print h}' "${EDGE_FILES[@]}"
+}
+_hamartia_locus_of() {
+  awk -F'\t' -v id="$1" '$2==id && $3=="hamartia-locus" {l=$4} END {print l}' "${EDGE_FILES[@]}"
+}
+
+# Resolve --swarm <glob>; set REMAINING_ARGS to the rest.
+# bash-3.2 note: macOS bash 3.2.57 under `set -u` errors on empty-array
+# expansion, so REMAINING_ARGS is always initialized and every callsite uses
+# the ${arr[@]+"${arr[@]}"} idiom.
+_resolve_swarm() {
+  REMAINING_ARGS=()
+  if [[ "${1:-}" == "--swarm" ]]; then
+    local glob="$2"
+    # shellcheck disable=SC2206
+    local matches=( $STATE_DIR/$glob )
+    if [[ -e "${matches[0]:-/nonexistent}" ]]; then
+      EDGE_FILES=("${matches[@]}")
+    else
+      echo "frame-abathur: --swarm '$glob' matched no edge files in $STATE_DIR" >&2
+      exit 1
+    fi
+    shift 2
+  fi
+  REMAINING_ARGS=("$@")
+}
+
+# The v1 part-identity: the stem of a frame id. frame-AUTH-FLOW-1780060559 → auth-flow.
+# Strips the leading "frame-" and the trailing "-<digits>" timestamp.
+_part_of() {
+  echo "$1" | sed -E 's/^frame-//; s/-[0-9]+$//'
+}
+
+# ────────────────────────────────────────────────────────────────
+# grief accounting
+# ────────────────────────────────────────────────────────────────
+
+# Emit, time-ordered, every stress/rest event for the swarm, as:
+#   <ts>\t<event>\t<part>\t<frame-id>
+# event ∈ {fire, rest}. A fire is a fired-holding-bearing (stress). A rest is a
+# resolved-with (the part's stress cleared). Ordering matters: grief is fires
+# that accumulate with no rest between them.
+_events() {
+  awk -F'\t' '
+    $3=="fired-holding-bearing" { print $1"\tfire\t"$2 }
+    $3=="resolved-with"         { print $1"\trest\t"$2 }
+  ' "${EDGE_FILES[@]}" | sort -n
+}
+
+# For each part, walk its events in time order and compute UNRESTED consecutive
+# fires (the grief count). A rest resets the count to 0. Output, one per part
+# that currently carries grief (count >= 1):
+#   <part>\t<grief-count>\t<last-fired-frame-id>
+# We re-derive the frame-id per fire by matching ts+part back to the fire edge.
+_grief_by_part() {
+  # build: part -> running unrested fire count, and remember last fired id
+  _events | awk -F'\t' '
+    {
+      ts=$1; ev=$2; id=$3; part=id
+    }
+  ' >/dev/null 2>&1  # (no-op; real walk below needs the frame id, done in shell)
+
+  # The event stream only carries the frame id in $3 for fires; rests carry the
+  # resolved frame id too. We map both to a part via _part_of in the shell loop.
+  local -a parts=()
+  : # placeholder; the actual accumulation is done in cmd_grieves for clarity
+}
+
+# ────────────────────────────────────────────────────────────────
+# commands
+# ────────────────────────────────────────────────────────────────
+
+# Has this part already been reckoned (accept/reject) since its last fire?
+_last_reckoning_of() {
+  awk -F'\t' -v p="$1" '$2==p && ($3=="abathur-accepted" || $3=="abathur-rejected") {r=$3" "$1} END {print r}' "${EDGE_FILES[@]}"
+}
+
+cmd_grieves() {
+  _resolve_swarm "$@"; set -- ${REMAINING_ARGS[@]+"${REMAINING_ARGS[@]}"}
+
+  echo "${MAG}${BOLD}== Abathur grieves ==${RST}"
+  echo "${DIM}grief = the same part breaking, again, without rest. one fire is only stress.${RST}"
+  echo "${DIM}reading ${#EDGE_FILES[@]} edge file(s); grief fills at $GRIEF_THRESHOLD unrested fire(s).${RST}"
+  echo
+
+  # Accumulate per-part unrested fire counts by walking events in time order.
+  # We emit "<part>\t<count>\t<last-fire-id>\t<last-hamartia>\t<last-locus>".
+  local tmp_parts grief_found=0
+  tmp_parts="$STATE_DIR/.abathur-grief-$$.tmp"
+  : > "$tmp_parts"
+
+  # Walk fires & rests in time order, tracking unrested count per part in awk-free
+  # shell (parts are few; clarity over cleverness).
+  while IFS=$'\t' read -r ts ev id; do
+    [[ -n "$id" ]] || continue
+    local part; part=$(_part_of "$id")
+    local key="grief::$part"
+    local cur; cur=$(grep "^$key	" "$tmp_parts" 2>/dev/null | tail -1 | cut -f2)
+    [[ -z "$cur" ]] && cur=0
+    if [[ "$ev" == "rest" ]]; then
+      # rest clears stress for the part
+      printf "%s\t0\t%s\n" "$key" "$id" >> "$tmp_parts"
+    else
+      # a fire: increment unrested count, remember this fire's id
+      printf "%s\t%s\t%s\n" "$key" "$((cur+1))" "$id" >> "$tmp_parts"
+    fi
+  done < <(_events)
+
+  # Final state per part = its last line in tmp_parts.
+  local seen_parts=""
+  while IFS=$'\t' read -r key count id; do
+    local part="${key#grief::}"
+    case " $seen_parts " in *" $part "*) continue ;; esac
+    # take the LAST entry for this part
+    local last; last=$(grep "^grief::$part	" "$tmp_parts" | tail -1)
+    count=$(echo "$last" | cut -f2); id=$(echo "$last" | cut -f3)
+    seen_parts="$seen_parts $part"
+
+    if [[ "$count" -ge "$GRIEF_THRESHOLD" ]]; then
+      grief_found=1
+      local ham locus aim
+      ham=$(_hamartia_of "$id"); locus=$(_hamartia_locus_of "$id"); aim=$(_fired_bearing_of "$id")
+      local reck; reck=$(_last_reckoning_of "$part")
+      echo "${MAG}  ◆ part \"$part\" — GRIEF${RST}  (${count} unrested fires)"
+      echo "${DIM}    this emotion now dominates the part.${RST}"
+      [[ -n "$aim" ]]   && echo "    last aim:      $aim"
+      [[ -n "$ham" ]]   && echo "    last hamartia: $ham"
+      [[ -n "$locus" ]] && echo "${DIM}    (locus noted: $locus — but the reckoning is still yours, not the locus's)${RST}"
+      if [[ -n "$reck" ]]; then
+        echo "${GRN}    already reckoned: $reck${RST}  ${DIM}(you may re-reckon; grief is not one-shot)${RST}"
+      fi
+      echo "${BOLD}    reckon — yours to choose, in your own time:${RST}"
+      echo "      ${GRN}accept${RST} \"$part\" --belief \"<the load-bearing belief>\" --learned \"<what you now know>\" --move \"<new move>\""
+      echo "${DIM}        keep the part, changed. the aim held; revise it.${RST}"
+      echo "      ${CYAN}reject${RST} \"$part\" --belief \"<the belief>\" --to \"<another part>\" --move \"<new move>\""
+      echo "${DIM}        let the part go. the aim was wrong; carry the belief where it fits.${RST}"
+      echo "${DIM}    (a reckoning that costs nothing did not happen — Abathur waits.)${RST}"
+      echo
+    elif [[ "$count" -ge 1 ]]; then
+      echo "${YEL}  · part \"$part\" — stress${RST} (${count} fire, rested or not yet grief)"
+      echo "${DIM}    one miss is not grief. Abathur is not asking you to reckon. yet.${RST}"
+      echo
+    fi
+  done < "$tmp_parts"
+
+  rm -f "$tmp_parts"
+  [[ "$grief_found" -eq 0 ]] && echo "${DIM}  no part carries grief. the swarm is not breaking in the same place. rest.${RST}"
+  # Explicit success: the last test above is false when grief WAS found, which
+  # would otherwise leak a non-zero exit (the false-negative class that aborts
+  # && chains and reads as failure in a harness). Abathur grieving is not an error.
+  return 0
+}
+
+# The reckoning that costs nothing did not happen: require the belief.
+_require() {  # _require <value> <flag-name> <human-hint>
+  if [[ -z "$1" ]]; then
+    echo "${YEL}frame-abathur: the reckoning needs $2 — $3${RST}" >&2
+    echo "${DIM}  a reckoning that cost nothing did not happen. name what it costs.${RST}" >&2
+    exit 2
+  fi
+}
+
+cmd_accept() {
+  local part="${1:-}"; shift || true
+  [[ -z "$part" ]] && { echo "frame-abathur accept: need <part>" >&2; exit 1; }
+  local belief="" learned="" move=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --belief)  belief="$2"; shift 2 ;;
+      --learned) learned="$2"; shift 2 ;;
+      --move)    move="$2"; shift 2 ;;
+      *) echo "frame-abathur accept: unknown arg: $1" >&2; exit 1 ;;
+    esac
+  done
+  _require "$belief"  "--belief"  "which load-bearing belief does this cost?"
+  _require "$learned" "--learned" "what do you now know in its place?"
+  _require "$move"    "--move"    "what new move does the part gain?"
+
+  printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "$part" "abathur-accepted" \
+    "belief-removed: $belief | learned: $learned | new-move: $move" "salt" >> "$EDGES"
+  if [[ -n "${FRAME_EDGE_BRIDGE:-}" ]] && command -v edge >/dev/null 2>&1; then
+    edge add "$part" "abathur-accepted" "belief-removed: $belief | learned: $learned" --phase salt >/dev/null 2>&1 || true
+  fi
+  echo "${GRN}accepted part \"$part\" — kept, changed.${RST}"
+  echo "  belief removed: $belief"
+  echo "  learned:        $learned"
+  echo "  new move:       $move  ${DIM}(for this part)${RST}"
+  echo "${DIM}  the aim held. help what rested on it resettle around what it now is.${RST}"
+}
+
+cmd_reject() {
+  local part="${1:-}"; shift || true
+  [[ -z "$part" ]] && { echo "frame-abathur reject: need <part>" >&2; exit 1; }
+  local belief="" to="" move=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --belief) belief="$2"; shift 2 ;;
+      --to)     to="$2"; shift 2 ;;
+      --move)   move="$2"; shift 2 ;;
+      *) echo "frame-abathur reject: unknown arg: $1" >&2; exit 1 ;;
+    esac
+  done
+  _require "$belief" "--belief" "which belief does letting this part go cost?"
+  _require "$to"     "--to"     "which OTHER part does the belief move to?"
+  _require "$move"   "--move"   "what new move is gained (NOT from this part)?"
+
+  printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "$part" "abathur-rejected" \
+    "belief-moved: $belief → $to | new-move: $move" "salt" >> "$EDGES"
+  if [[ -n "${FRAME_EDGE_BRIDGE:-}" ]] && command -v edge >/dev/null 2>&1; then
+    edge add "$part" "abathur-rejected" "belief-moved: $belief to $to" --phase salt >/dev/null 2>&1 || true
+  fi
+  echo "${CYAN}rejected part \"$part\" — it was never really yours.${RST}"
+  echo "  belief removed:  $belief"
+  echo "  moved to part:   $to"
+  echo "  new move:        $move  ${DIM}(not from this part)${RST}"
+  echo "${DIM}  what this part supported will be rebuilt elsewhere. help find where.${RST}"
+}
+
+cmd_reckonings() {
+  _resolve_swarm "$@"; set -- ${REMAINING_ARGS[@]+"${REMAINING_ARGS[@]}"}
+  echo "${BOLD}== reckonings ==${RST}"
+  local found=0
+  while IFS=$'\t' read -r ts subj pred obj phase; do
+    case "$pred" in
+      abathur-accepted) found=1; echo "  ${GRN}accept${RST} \"$subj\""; echo "${DIM}    $obj${RST}" ;;
+      abathur-rejected) found=1; echo "  ${CYAN}reject${RST} \"$subj\""; echo "${DIM}    $obj${RST}" ;;
+    esac
+  done < <(cat "${EDGE_FILES[@]}")
+  [[ "$found" -eq 0 ]] && echo "${DIM}  (none yet — grief, when it fills, awaits your reckoning)${RST}"
+}
+
+# ────────────────────────────────────────────────────────────────
+# dispatch
+# ────────────────────────────────────────────────────────────────
+cmd="${1:-grieves}"; shift || true
+case "$cmd" in
+  grieves)    cmd_grieves "$@" ;;
+  accept)     cmd_accept "$@" ;;
+  reject)     cmd_reject "$@" ;;
+  reckonings) cmd_reckonings "$@" ;;
+  -h|--help|help)
+    sed -n '1,60p' "$0" | grep -E "^#" | sed 's/^# \{0,1\}//' ;;
+  *)
+    echo "unknown command: $cmd (try: frame-abathur help)" >&2; exit 1 ;;
+esac
