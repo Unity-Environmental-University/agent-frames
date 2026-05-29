@@ -199,7 +199,17 @@ cmd_minerals() {
   local swarm; swarm=$(cat "$OVERLORD_DIR/swarm-name" 2>/dev/null || echo "$OVERLORD_NAME")
   local n; n=$(wc -l < "$WORKERS_FILE" 2>/dev/null | tr -d ' '); n="${n:-0}"
   echo "swarm: $swarm  ($n worker$([ "$n" = 1 ] || echo s))"
-  printf "  %-20s %8s %8s %8s\n" "WORKER" "EARNED" "SPENT" "BALANCE"
+  # Column width is DYNAMIC, not a fixed %-20s: real worker names run 21+ chars
+  # (found dogfooding the qi-swarm), and printf pads to a minimum but never
+  # TRUNCATES, so a long name overflows the field and shifts every number column
+  # right. Measure the widest name first; floor at 11 ("swarm total"/header) so
+  # it never shrinks below the labels. (cmd_workers' static %-20s has the same
+  # latent overflow — left for its own frame, not widened here.)
+  local w=11 name sk born
+  while IFS=$'\t' read -r name sk born; do
+    [[ "${#name}" -gt "$w" ]] && w="${#name}"
+  done < "$WORKERS_FILE"
+  printf "  %-${w}s %8s %8s %8s\n" "WORKER" "EARNED" "SPENT" "BALANCE"
   local tot_e=0 tot_s=0 tot_b=0
   while IFS=$'\t' read -r name sk born; do
     local ledger="$STATE_DIR/$sk.minerals.tsv"
@@ -209,11 +219,13 @@ cmd_minerals() {
       END { printf "%d %d %d", earn+0, spent+0, bal+0 }' "$ledger" 2>/dev/null)
     stats="${stats:-0 0 0}"
     local e s b; read -r e s b <<<"$stats"
-    printf "  %-20s %8d %8d %8d\n" "$name" "$e" "$s" "$b"
+    printf "  %-${w}s %8d %8d %8d\n" "$name" "$e" "$s" "$b"
     tot_e=$((tot_e + e)); tot_s=$((tot_s + s)); tot_b=$((tot_b + b))
   done < "$WORKERS_FILE"
-  printf "  %s\n" "────────────────────────────────────────────────────"
-  printf "  %-20s %8d %8d %8d\n" "swarm total" "$tot_e" "$tot_s" "$tot_b"
+  # rule spans the name column + 3 number columns (8 wide + 1 space each)
+  local rule; rule=$(printf '%*s' "$((w + 27))" '' | tr ' ' '─')
+  printf "  %s\n" "$rule"
+  printf "  %-${w}s %8d %8d %8d\n" "swarm total" "$tot_e" "$tot_s" "$tot_b"
   # The honest read the per-session gate could not give: if total spent exceeds
   # total earned, the swarm overspent collectively even though every session
   # stayed individually ≥0. Surface it loudly — that's the whole point.
