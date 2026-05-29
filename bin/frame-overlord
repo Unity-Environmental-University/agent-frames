@@ -19,6 +19,7 @@
 #   frame-overlord init <swarm-name>             # establish overlord identity
 #   frame-overlord spawn <worker-name> [cmd...]  # register worker (cmd optional)
 #   frame-overlord workers                        # list registered workers
+#   frame-overlord minerals                       # swarm-wide mineral view (read-only)
 #   frame-overlord field                          # show all workers + their Ws
 #   frame-overlord swarm-w [--mode max|sum]       # compute swarm-level W
 #   frame-overlord intervene <worker> <kind> [note]
@@ -179,6 +180,48 @@ cmd_workers() {
   while IFS=$'\t' read -r name sk born; do
     printf "%-20s %-40s %s\n" "$name" "$sk" "$(date -r "$born" "+%H:%M:%S")"
   done < "$WORKERS_FILE"
+}
+
+# Swarm-wide mineral view. The economy ledger is PER-SESSION (one
+# $sk.minerals.tsv per worker), and each session honestly refuses to spend
+# below its own zero — but nothing summed the swarm, so collective overspend
+# was invisible (the per-session-ledger hole). This closes it the right way:
+# a READ-ONLY aggregate that READS each worker's ledger and sums it. It does
+# NOT merge ledgers into one writable file — that would create write contention
+# and could let one session's spend gate another's, tangling the economy with
+# the algedonic channel. Overlay, not entanglement (the overlord's whole creed).
+# Per worker: earned = Σ positive deltas, spent = −Σ negative deltas, balance = Σ.
+cmd_minerals() {
+  if [[ ! -s "$WORKERS_FILE" ]]; then
+    echo "no workers registered. use: frame-overlord spawn <name>"
+    return
+  fi
+  local swarm; swarm=$(cat "$OVERLORD_DIR/swarm-name" 2>/dev/null || echo "$OVERLORD_NAME")
+  local n; n=$(wc -l < "$WORKERS_FILE" 2>/dev/null | tr -d ' '); n="${n:-0}"
+  echo "swarm: $swarm  ($n worker$([ "$n" = 1 ] || echo s))"
+  printf "  %-20s %8s %8s %8s\n" "WORKER" "EARNED" "SPENT" "BALANCE"
+  local tot_e=0 tot_s=0 tot_b=0
+  while IFS=$'\t' read -r name sk born; do
+    local ledger="$STATE_DIR/$sk.minerals.tsv"
+    # sum signed deltas (field 3). missing/empty ledger → all zeros, not error.
+    local stats; stats=$(awk -F'\t' '
+      { d=$3+0; bal+=d; if (d>0) earn+=d; else spent+=-d }
+      END { printf "%d %d %d", earn+0, spent+0, bal+0 }' "$ledger" 2>/dev/null)
+    stats="${stats:-0 0 0}"
+    local e s b; read -r e s b <<<"$stats"
+    printf "  %-20s %8d %8d %8d\n" "$name" "$e" "$s" "$b"
+    tot_e=$((tot_e + e)); tot_s=$((tot_s + s)); tot_b=$((tot_b + b))
+  done < "$WORKERS_FILE"
+  printf "  %s\n" "────────────────────────────────────────────────────"
+  printf "  %-20s %8d %8d %8d\n" "swarm total" "$tot_e" "$tot_s" "$tot_b"
+  # The honest read the per-session gate could not give: if total spent exceeds
+  # total earned, the swarm overspent collectively even though every session
+  # stayed individually ≥0. Surface it loudly — that's the whole point.
+  if [[ "$tot_s" -gt "$tot_e" ]]; then
+    echo "  ⚠ swarm spent ($tot_s) MORE than it earned ($tot_e): collective overspend"
+    echo "    that no single session could see. the per-session gate held locally;"
+    echo "    this is the swarm-wide view that makes it visible."
+  fi
 }
 
 cmd_field() {
@@ -423,6 +466,7 @@ case "$cmd" in
   init)       cmd_init "$@" ;;
   spawn)      cmd_spawn "$@" ;;
   workers)    cmd_workers ;;
+  minerals)   cmd_minerals ;;
   field)      cmd_field ;;
   swarm-w)    cmd_swarm_w "$@" ;;
   intervene)  cmd_intervene "$@" ;;
