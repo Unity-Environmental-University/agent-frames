@@ -1110,6 +1110,11 @@ cmd_swarm_memory() {
     printf "    to prehend: frame prehend %s as warning\n\n" "$subj"
   done < "$EDGES"
   [[ "$found" -eq 0 ]] && echo "  (none — swarm has no whelp memory yet)"
+  # Explicit success: without this, a function ending on `[[ found -eq 0 ]] && …`
+  # leaks exit 1 *whenever memory WAS found* (the && short-circuits false), so
+  # `frame swarm-memory && next` silently drops `next` exactly when there is
+  # memory to act on. Same trailing-&& false-negative class fixed in frame-abathur.
+  return 0
 }
 
 # ────────────────────────────────────────────────────────────────
