@@ -361,6 +361,7 @@ cmd_reckonings() {
     esac
   done < <(cat "${EDGE_FILES[@]}")
   [[ "$found" -eq 0 ]] && echo "${DIM}  (none yet — grief, when it fills, awaits your reckoning)${RST}"
+  return 0  # the trailing test is false when reckonings WERE found; don't leak non-zero
 }
 
 # ────────────────────────────────────────────────────────────────
