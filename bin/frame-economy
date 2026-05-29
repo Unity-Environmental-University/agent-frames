@@ -131,7 +131,7 @@ cmd_spend() {
   # have. Send a drone to earn first.
   local bal; bal=$(balance)
   if [[ "$amount" -gt "$bal" ]]; then
-    echo "🚫 cannot spend $amount: balance is $bal." >&2
+    echo "🚫 We Require More Minerals. (need $amount, balance is $bal.)" >&2
     echo "   the system is honest: you need $((amount - bal)) more mineral(s) first." >&2
     echo "   send a drone to do chores. try: frame-economy spawn drone <chore-task>" >&2
     exit 2
@@ -156,7 +156,7 @@ cmd_spawn() {
   # affordability check — pathetic governance applies here
   local bal; bal=$(balance)
   if [[ "$cost" -gt "$bal" ]]; then
-    echo "🚫 cannot spawn $type: cost $cost > balance $bal"
+    echo "🚫 We Require More Minerals. (spawning $type costs $cost, balance is $bal.)"
     echo "   the system is honest: you need $((cost - bal)) more mineral(s) first."
     echo "   send a drone to do chores. try: frame-economy spawn drone <chore-task>"
     exit 2
