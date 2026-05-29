@@ -127,10 +127,15 @@ _resolve_swarm() {
   REMAINING_ARGS=("$@")
 }
 
-# The v1 part-identity: the stem of a frame id. frame-AUTH-FLOW-1780060559 → auth-flow.
-# Strips the leading "frame-" and the trailing "-<digits>" timestamp.
+# The part-identity: the stem of a frame id. frame-AUTH-FLOW-95d99c55 → auth-flow.
+# Strips the leading "frame-" and the trailing unique suffix. The suffix is
+# OPAQUE by contract (frame.frame_uid) — it was epoch-digits, is now 8 hex, and
+# may change again; its only job is uniqueness. So strip the last "-<segment>"
+# regardless of charset, NOT just "-<digits>". (The digits-only form silently
+# split every fire into its own part once ids went hex — grief never
+# accumulated. Read the suffix as opaque, like its author intends.)
 _part_of() {
-  echo "$1" | sed -E 's/^frame-//; s/-[0-9]+$//'
+  echo "$1" | sed -E 's/^frame-//; s/-[0-9a-f]+$//'
 }
 
 # ────────────────────────────────────────────────────────────────

@@ -140,6 +140,18 @@ sanitize_text() {
 now() { date +%s; }
 human_now() { date "+%Y-%m-%d %H:%M:%S"; }
 
+# A short, collision-proof id suffix. Frame ids are `frame-<slug>-<uid>`: the
+# slug keeps the id readable at a glance (it shows up in swarm-memory, `frame
+# in`, edge objects, the raw TSV), and the uid guarantees uniqueness. The uid
+# was once `$(now)` (epoch SECONDS) — but two same-named frames opened in the
+# same wall-clock second collapsed onto one id and silently merged their
+# history (rare under human pace, CERTAIN under scripted/fast use). 8 hex from
+# uuidgen makes that collision negligible. The trade Hallie chose knowingly:
+# ids are no longer reproducible across runs, so read an id back from `frame
+# in`/$CUR rather than reconstructing `frame-<slug>-<epoch>` — read the
+# artifact, don't predict it.
+frame_uid() { uuidgen | tr 'A-Z' 'a-z' | cut -d- -f1; }
+
 current_frame() { [[ -f "$CUR" ]] && cat "$CUR" || echo ""; }
 root_frame()    { [[ -f "$ROOT" ]] && cat "$ROOT" || echo ""; }
 
@@ -315,7 +327,7 @@ cmd_root() {
   local type="$1"; shift
   local because="$*"
   [[ -z "$because" ]] && { echo "need a 'because'" >&2; exit 1; }
-  local id="frame-$(slugify "$because")-$(now)"
+  local id="frame-$(slugify "$because")-$(frame_uid)"
   local bs; bs=$(slugify "$because")
   _write_edge "$id" "opened-as" "$type" fluid
   _write_edge "$id" "opened-because" "$bs" fluid
@@ -339,7 +351,7 @@ cmd_open() {
   if awk -v w="$pw" 'BEGIN {exit !(w > 1.5)}'; then
     warn=" ⚠ parent W=$pw is high — child inherits $(awk "BEGIN{printf \"%.2f\", $ONE_OVER_E*$pw}") at birth"
   fi
-  local id="frame-$(slugify "$because")-$(now)"
+  local id="frame-$(slugify "$because")-$(frame_uid)"
   local bs; bs=$(slugify "$because")
   _write_edge "$id" "opened-as" "$type" fluid
   _write_edge "$id" "opened-because" "$bs" fluid
@@ -817,7 +829,7 @@ cmd_circle() {
   local parent; parent=$(current_frame)
   [[ -z "$parent" ]] && { echo "no current frame; use 'frame root' first" >&2; exit 1; }
   local bs; bs=$(slugify "$about")
-  local id="frame-circling-for-$bs-$(now)"
+  local id="frame-circling-for-$bs-$(frame_uid)"
   _write_edge "$id" "opened-as" "fuck-around" fluid
   _write_edge "$id" "opened-because" "circling-for-$bs" fluid
   _write_edge "$id" "child-of" "$parent" fluid
