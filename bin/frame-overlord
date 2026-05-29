@@ -32,6 +32,13 @@ STATE_DIR="${HOME}/.agent_frames"
 mkdir -p "$STATE_DIR"
 E="2.718281828459045"
 SWARM_THRESHOLD_MULT="${FRAME_SWARM_THRESHOLD_MULT:-1.5}"   # swarm fires at SWARM_THRESHOLD_MULT * e
+# Supply: how many workers one overlord can support. Zerg-literal — an overlord
+# provides finite supply and the swarm cannot exceed it. Without this, spawn
+# registered workers without bound, so "capacity could be violated" (chaplain).
+# Enforced as an honest refusal at the gate, same shape as frame-economy's spend
+# gate: you cannot register past supply; retire a worker or raise the cap first.
+# 0 means unbounded (opt out explicitly, not by accident).
+SWARM_SUPPLY="${FRAME_SWARM_SUPPLY:-8}"
 
 OVERLORD_NAME="${FRAME_OVERLORD:-default}"
 OVERLORD_DIR="$STATE_DIR/overlord-$OVERLORD_NAME"
@@ -123,6 +130,26 @@ cmd_spawn() {
   if grep -q "^$name	" "$WORKERS_FILE"; then
     echo "worker $name already registered (session $sk)"
     return
+  fi
+  # Supply gate — an overlord supports a bounded number of workers. Checked
+  # AFTER the already-registered short-circuit (re-registering an existing
+  # worker doesn't consume new supply) and BEFORE the append (so the bound is
+  # never crossed, not crossed-then-noticed). 0 = unbounded, opted into.
+  if [[ "$SWARM_SUPPLY" -gt 0 ]]; then
+    # Count workers with wc -l, NOT `grep -c . || echo 0`: grep -c PRINTS the
+    # count and ALSO exits non-zero on zero matches, so on an empty file the
+    # `|| echo 0` fires on top of grep's own "0" → n="0\n0" → `[[ -ge ]]` throws
+    # and the first-ever spawn aborts. wc -l < file is clean and exits 0 empty.
+    local n; n=$(wc -l < "$WORKERS_FILE" 2>/dev/null | tr -d ' '); n="${n:-0}"
+    if [[ "$n" -ge "$SWARM_SUPPLY" ]]; then
+      echo "🚫 swarm at supply cap ($n/$SWARM_SUPPLY) — cannot register $name." >&2
+      echo "   an overlord supports finite supply. to grow the swarm, the Zerg answer:" >&2
+      echo "   SPAWN MORE OVERLORDS — start another overlord and register $name under it:" >&2
+      echo "     FRAME_OVERLORD=<new-overlord> frame-overlord init <swarm>" >&2
+      echo "     FRAME_OVERLORD=<new-overlord> frame-overlord spawn $name" >&2
+      echo "   (or retire a worker here, or raise FRAME_SWARM_SUPPLY for this overlord.)" >&2
+      exit 2
+    fi
   fi
   printf "%s\t%s\t%s\n" "$name" "$sk" "$(now)" >> "$WORKERS_FILE"
   echo "registered worker: $name"

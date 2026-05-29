@@ -81,9 +81,17 @@ else
   BOLD=""; DIM=""; CYAN=""; YEL=""; GRN=""; MAG=""; RST=""
 fi
 
-# How many recurrences-without-rest constitute grief (vs mere stress). AMALGAM
-# fills a grief track over several marks; for frames, the second unrested break
-# is where a single miss becomes a pattern worth grieving. Tunable.
+# How many recurrences-without-rest constitute grief (vs mere stress).
+#
+# DELIBERATE SIMPLIFICATION of AMALGAM, named so it stays honest: in AMALGAM
+# grief is a TRACK, not a scalar. You mark one grief per stress-processing move
+# (Burnout/Process — see core-rules), and the reckoning triggers "after marking
+# your last piece of grief", i.e. when the TRACK fills — a length that varies by
+# part. Abathur collapses that track to a single integer: the Nth unrested fire.
+# The default 2 reads as "the second unrested break is where one miss becomes a
+# pattern worth grieving." That's a defensible collapse, NOT a faithful port —
+# a true per-part variable track is a separate design fork (what sets a part's
+# track length?). Until that's decided, the value here is the real tunable knob.
 GRIEF_THRESHOLD="${ABATHUR_GRIEF_THRESHOLD:-2}"
 
 # ────────────────────────────────────────────────────────────────
