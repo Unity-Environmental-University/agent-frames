@@ -19,6 +19,8 @@
 #   frame-economy minerals                      show balance + recent activity
 #   frame-economy spawn <ling-type> <task>      check cost, spawn if affordable
 #   frame-economy deposit <amount> <source> <note>
+#   frame-economy greenlight [3-5] <what-was-authorized>
+#                                                hatchery grants a fixed authorization (default 5)
 #                                                drone deposits earned minerals
 #   frame-economy spend <amount> <ling> <note>  ling spends (internal)
 #   frame-economy ledger                         dump full ledger
@@ -116,6 +118,32 @@ cmd_deposit() {
   printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "deposit" "$amount" "$source" "${note:-no-note}" >> "$LEDGER"
   local bal; bal=$(balance)
   echo "+$amount minerals deposited (source: $source). balance: $bal"
+}
+
+# A GRANT, not a sized deposit. When the hatchery (Hallie) authorizes a build,
+# that authorization is its own honest currency — but a greenlight grants a
+# FIXED, generous amount (default 5, banded 3–5), deliberately DECOUPLED from
+# what the build happens to cost. That decoupling is the whole point: sizing a
+# deposit to exactly clear the bill is how "authorization" rots into
+# manufacturing-affordability (it happened once — caught, struck, see git log).
+# A round grant removes the temptation. Leftover minerals are fine; they're the
+# hatchery's surplus, earned by the act of deciding. Distinct ledger source
+# ("hallie-greenlight") so the audit trail shows authorized vs earned at a glance.
+cmd_greenlight() {
+  local amount=5
+  if [[ "${1:-}" =~ ^[0-9]+$ ]]; then amount="$1"; shift; fi
+  local note="$*"
+  [[ -z "$note" ]] && { echo "frame-economy greenlight: need <what-was-authorized> (optionally a leading 3–5 amount)" >&2; exit 1; }
+  if [[ "$amount" -lt 3 || "$amount" -gt 5 ]]; then
+    echo "frame-economy greenlight: grant is banded 3–5 (got $amount)." >&2
+    echo "   a greenlight is a fixed grant, not a sized deposit — keep it round, keep it generous." >&2
+    echo "   for an exact-cost top-up that's not an authorization, use 'deposit'." >&2
+    exit 1
+  fi
+  printf "%s\t%s\t%s\t%s\t%s\n" "$(now)" "deposit" "$amount" "hallie-greenlight" "$note" >> "$LEDGER"
+  local bal; bal=$(balance)
+  echo "🟢 greenlight: +$amount minerals granted for \"$note\". balance: $bal"
+  echo "   (a grant, not a bill — leftover is the hatchery's surplus, honestly earned by deciding.)"
 }
 
 cmd_spend() {
@@ -237,6 +265,7 @@ case "$cmd" in
   minerals)    cmd_minerals ;;
   spawn)       cmd_spawn "$@" ;;
   deposit)     cmd_deposit "$@" ;;
+  greenlight)  cmd_greenlight "$@" ;;
   spend)       cmd_spend "$@" ;;
   ledger)      cmd_ledger ;;
   ling-types)  cmd_ling_types ;;
