@@ -176,9 +176,20 @@ cmd_workers() {
     echo "no workers registered. use: frame-overlord spawn <name>"
     return
   fi
-  printf "%-20s %-40s %s\n" "NAME" "SESSION" "REGISTERED"
+  # Dynamic column widths, not static %-20s/%-40s: real worker names run 21+
+  # chars and session keys (worker-<overlord>-<name>) longer still, and printf
+  # pads to a minimum but never TRUNCATES — so an oversized value overflows its
+  # field and shifts the next column. Same fix already applied to cmd_minerals;
+  # measure both columns first, floor at the header label widths (4 "NAME", 7
+  # "SESSION").
+  local nw=4 sw=7 name sk born
   while IFS=$'\t' read -r name sk born; do
-    printf "%-20s %-40s %s\n" "$name" "$sk" "$(date -r "$born" "+%H:%M:%S")"
+    [[ "${#name}" -gt "$nw" ]] && nw="${#name}"
+    [[ "${#sk}"   -gt "$sw" ]] && sw="${#sk}"
+  done < "$WORKERS_FILE"
+  printf "%-${nw}s  %-${sw}s  %s\n" "NAME" "SESSION" "REGISTERED"
+  while IFS=$'\t' read -r name sk born; do
+    printf "%-${nw}s  %-${sw}s  %s\n" "$name" "$sk" "$(date -r "$born" "+%H:%M:%S")"
   done < "$WORKERS_FILE"
 }
 
