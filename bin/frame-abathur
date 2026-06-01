@@ -114,6 +114,26 @@ _hamartia_locus_of() {
   awk -F'\t' -v id="$1" '$2==id && $3=="hamartia-locus" {l=$4} END {print l}' "${EDGE_FILES[@]}"
 }
 
+# Which fire of a grieving part carries the lesson to report? NOT necessarily
+# its LAST fire. An archer descends (`frame down`/`switch`) into whichever fired
+# frame they're reading and names the hamartia THERE — which may be an earlier
+# fire than the part's most recent. cmd_grieves used to read the hamartia only
+# off the last fire-id, so a real post-mortem named on an earlier fire was
+# INVISIBLE in the grief view ("a post-mortem you can't read is no post-mortem",
+# at the aggregation layer — caught by test/smoke-abathur.bash). So: prefer the
+# most-recent fire of this part that actually HAS a hamartia; fall back to the
+# last fire (for aim display) when none is named yet.
+_best_fire_for_part() {  # part-stem  last-fire-id
+  local part="$1" fallback="$2" best=""
+  # every fire-id whose stem == part, in time order
+  while IFS=$'\t' read -r ts ev id; do
+    [[ "$ev" == "fire" ]] || continue
+    [[ "$(_part_of "$id")" == "$part" ]] || continue
+    [[ -n "$(_hamartia_of "$id")" ]] && best="$id"   # last one with a hamartia wins
+  done < <(_events)
+  echo "${best:-$fallback}"
+}
+
 # Resolve --swarm <glob>; set REMAINING_ARGS to the rest.
 # bash-3.2 note: macOS bash 3.2.57 under `set -u` errors on empty-array
 # expansion, so REMAINING_ARGS is always initialized and every callsite uses
@@ -265,8 +285,13 @@ cmd_grieves() {
 
     if [[ "$count" -ge "$GRIEF_THRESHOLD" ]]; then
       grief_found=1
-      local ham locus aim
-      ham=$(_hamartia_of "$id"); locus=$(_hamartia_locus_of "$id"); aim=$(_fired_bearing_of "$id")
+      local ham locus aim lesson_id
+      # aim = the part's current bearing (its last fire). hamartia/locus = the
+      # most recent fire that actually carries a named lesson, which may be an
+      # EARLIER fire than the last (see _best_fire_for_part).
+      aim=$(_fired_bearing_of "$id")
+      lesson_id=$(_best_fire_for_part "$part" "$id")
+      ham=$(_hamartia_of "$lesson_id"); locus=$(_hamartia_locus_of "$lesson_id")
       local reck; reck=$(_last_reckoning_of "$part")
       echo "${MAG}  ◆ part \"$part\" — GRIEF${RST}  (${count} unrested fires)"
       echo "${DIM}    this emotion now dominates the part.${RST}"
