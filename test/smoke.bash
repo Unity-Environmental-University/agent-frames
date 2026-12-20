@@ -38,6 +38,11 @@ echo
 echo "=== root + try/eval ==="
 out=$("$FRAME" root fix "smoke-root" 2>&1)
 check "root opens" "root opened" "$out"
+if [[ "$(cat "$STATE.current")" =~ ^frame-smoke-root-[0-9a-f]{8}$ ]]; then
+  echo "  ✓ root has an eight-digit hex suffix"; PASS=$((PASS+1))
+else
+  echo "  ✗ missing or invalid frame id suffix"; FAIL=$((FAIL+1))
+fi
 out=$("$FRAME" try "first" 2>&1)
 check "try registers" "unevaluated" "$out"
 out=$("$FRAME" try "second-while-first-pending" 2>&1)

@@ -146,11 +146,16 @@ human_now() { date "+%Y-%m-%d %H:%M:%S"; }
 # was once `$(now)` (epoch SECONDS) — but two same-named frames opened in the
 # same wall-clock second collapsed onto one id and silently merged their
 # history (rare under human pace, CERTAIN under scripted/fast use). 8 hex from
-# uuidgen makes that collision negligible. The trade Hallie chose knowingly:
+# four random bytes makes that collision negligible. The trade Hallie chose knowingly:
 # ids are no longer reproducible across runs, so read an id back from `frame
 # in`/$CUR rather than reconstructing `frame-<slug>-<epoch>` — read the
 # artifact, don't predict it.
-frame_uid() { uuidgen | tr 'A-Z' 'a-z' | cut -d- -f1; }
+frame_uid() {
+  local uid
+  uid=$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]') || return 1
+  [[ "$uid" =~ ^[0-9a-f]{8}$ ]] || { echo "could not generate a frame id" >&2; return 1; }
+  printf '%s' "$uid"
+}
 
 current_frame() { [[ -f "$CUR" ]] && cat "$CUR" || echo ""; }
 root_frame()    { [[ -f "$ROOT" ]] && cat "$ROOT" || echo ""; }
@@ -327,8 +332,8 @@ cmd_root() {
   local type="$1"; shift
   local because="$*"
   [[ -z "$because" ]] && { echo "need a 'because'" >&2; exit 1; }
-  local id="frame-$(slugify "$because")-$(frame_uid)"
   local bs; bs=$(slugify "$because")
+  local id; id="frame-$bs-$(frame_uid)"
   _write_edge "$id" "opened-as" "$type" fluid
   _write_edge "$id" "opened-because" "$bs" fluid
   _write_edge "$id" "child-of" "ROOT" fluid
@@ -351,8 +356,8 @@ cmd_open() {
   if awk -v w="$pw" 'BEGIN {exit !(w > 1.5)}'; then
     warn=" ⚠ parent W=$pw is high — child inherits $(awk "BEGIN{printf \"%.2f\", $ONE_OVER_E*$pw}") at birth"
   fi
-  local id="frame-$(slugify "$because")-$(frame_uid)"
   local bs; bs=$(slugify "$because")
+  local id; id="frame-$bs-$(frame_uid)"
   _write_edge "$id" "opened-as" "$type" fluid
   _write_edge "$id" "opened-because" "$bs" fluid
   _write_edge "$id" "child-of" "$parent" fluid
@@ -829,7 +834,7 @@ cmd_circle() {
   local parent; parent=$(current_frame)
   [[ -z "$parent" ]] && { echo "no current frame; use 'frame root' first" >&2; exit 1; }
   local bs; bs=$(slugify "$about")
-  local id="frame-circling-for-$bs-$(frame_uid)"
+  local id; id="frame-circling-for-$bs-$(frame_uid)"
   _write_edge "$id" "opened-as" "fuck-around" fluid
   _write_edge "$id" "opened-because" "circling-for-$bs" fluid
   _write_edge "$id" "child-of" "$parent" fluid
